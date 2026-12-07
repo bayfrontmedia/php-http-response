@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Bayfront\HttpResponse\Tests;
 
-use Bayfront\HttpResponse\HeadersSentException;
-use Bayfront\HttpResponse\InvalidHeaderException;
-use Bayfront\HttpResponse\InvalidStatusCodeException;
-use Bayfront\HttpResponse\InvalidUrlException;
+use Bayfront\HttpResponse\Exceptions\HeadersSentException;
+use Bayfront\HttpResponse\Exceptions\InvalidHeaderException;
+use Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException;
+use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
 use Bayfront\HttpResponse\Response;
 use JsonException;
 use JsonSerializable;

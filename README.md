@@ -7,7 +7,6 @@ Easily send HTTP responses.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Tests](#tests)
-- [Upgrading from v2](#upgrading-from-v2)
 - [Usage](#usage)
 
 ## License
@@ -40,21 +39,6 @@ composer install
 composer test
 composer analyse
 ```
-
-## Upgrading from v2
-
-v3 contains breaking changes:
-
-- PHP `^8.4` is required.
-- `getStatusCode()` returns an `int`. Use `getReasonPhrase()` for the reason phrase.
-- `getHeaders()` returns each header's values as an array (`['Content-Type' => ['text/html']]`).
-- Header values must be strings: `setHeaders(['X-Rate-Limit-Remaining' => 99])` throws, use `'99'`.
-- Header names and values are validated, and invalid ones throw `InvalidHeaderException`.
-- `setStatusCode()` accepts any code from 100 to 599, and the reason phrase list only contains IANA registered codes.
-- `redirect()` no longer calls `exit`, no longer resets headers set beforehand, and clears the body. Call `exit` yourself if needed.
-- `send()` throws `HeadersSentException` if output has already started, and does not send a body for 1xx, 204 and 304 responses or HEAD requests.
-- `sendJson()` sends `application/json; charset=utf-8`, escapes HTML characters by default, and throws `JsonException` if encoding fails.
-- All exceptions extend `Bayfront\HttpResponse\HttpResponseException`.
 
 ## Usage
 
@@ -113,8 +97,8 @@ Creates a response from a PSR-7 response. Requires the `psr/http-message` packag
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidStatusCodeException`
-- `Bayfront\HttpResponse\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 
 **Example:**
 
@@ -158,7 +142,7 @@ Sets status code to be sent with response. Any code from 100 to 599 is accepted.
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidStatusCodeException`
+- `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
 
 **Example:**
 
@@ -224,7 +208,7 @@ This removes headers which were set outside this class (e.g. `X-Powered-By`).
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 
 **Example:**
 
@@ -254,7 +238,7 @@ more than once (e.g. `Set-Cookie`). Values containing CR, LF or NUL characters a
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 
 **Example:**
 
@@ -346,7 +330,7 @@ The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
 
 **Throws:**
 
-- `Bayfront\HttpResponse\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\HeadersSentException`
 
 **Example:**
 
@@ -374,8 +358,9 @@ By default, `<`, `>`, `&`, `'` and `"` are escaped so the output is safe to embe
 
 **Throws:**
 
+- `Bayfront\HttpResponse\Exceptions\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 - `JsonException`
-- `Bayfront\HttpResponse\HeadersSentException`
 
 **Example:**
 
@@ -413,9 +398,9 @@ Execution is not stopped: call `exit` after this method if required.
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidStatusCodeException`
-- `Bayfront\HttpResponse\InvalidHeaderException`
-- `Bayfront\HttpResponse\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\HeadersSentException`
 
 **Example:**
 
@@ -445,15 +430,15 @@ and other schemes (`javascript:`, `data:`, etc.) are rejected.
 
 **Throws:**
 
-- `Bayfront\HttpResponse\InvalidUrlException`
-- `Bayfront\HttpResponse\InvalidStatusCodeException`
-- `Bayfront\HttpResponse\InvalidHeaderException`
-- `Bayfront\HttpResponse\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\InvalidUrlException`
+- `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\HeadersSentException`
 
 **Example:**
 
 ```php
-use Bayfront\HttpResponse\InvalidUrlException;
+use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
 
 try {
     $response->safeRedirect($_GET['return_to'] ?? '/', ['www.example.com']);

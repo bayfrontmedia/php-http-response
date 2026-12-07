@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0] - Unreleased
 
+### Upgrading from v2
+
+v3 contains breaking changes:
+
+- PHP `^8.4` is required.
+- `getStatusCode()` returns an `int`. Use `getReasonPhrase()` for the reason phrase.
+- `getHeaders()` returns each header's values as an array (`['Content-Type' => ['text/html']]`).
+- Header values must be strings: `setHeaders(['X-Rate-Limit-Remaining' => 99])` throws, use `'99'`.
+- Header names and values are validated, and invalid ones throw `InvalidHeaderException`.
+- `setStatusCode()` accepts any code from 100 to 599, and the reason phrase list only contains IANA registered codes.
+- `redirect()` no longer calls `exit`, no longer resets headers set beforehand, and clears the body. Call `exit` yourself if needed.
+- `send()` throws `HeadersSentException` if output has already started, and does not send a body for 1xx, 204 and 304 responses or HEAD requests.
+- `sendJson()` sends `application/json; charset=utf-8`, escapes HTML characters by default, and throws `JsonException` if encoding fails.
+- Exceptions have moved to the `Bayfront\HttpResponse\Exceptions` namespace, e.g. `Bayfront\HttpResponse\InvalidStatusCodeException` is now `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`.
+- All exceptions extend `Bayfront\HttpResponse\Exceptions\HttpResponseException`.
+
 ### Added
 
 - Added `getReasonPhrase` method

@@ -6,6 +6,10 @@ namespace Bayfront\HttpResponse;
 
 use Bayfront\HttpResponse\Emitter\EmitterInterface;
 use Bayfront\HttpResponse\Emitter\NativeEmitter;
+use Bayfront\HttpResponse\Exceptions\HeadersSentException;
+use Bayfront\HttpResponse\Exceptions\InvalidHeaderException;
+use Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException;
+use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
 use JsonException;
 use JsonSerializable;
 use Psr\Http\Message\ResponseInterface;

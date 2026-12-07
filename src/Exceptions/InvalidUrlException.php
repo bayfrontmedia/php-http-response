@@ -9,9 +9,9 @@
 
 declare(strict_types=1);
 
-namespace Bayfront\HttpResponse;
+namespace Bayfront\HttpResponse\Exceptions;
 
-class InvalidStatusCodeException extends HttpResponseException
+class InvalidUrlException extends HttpResponseException
 {
 
 }

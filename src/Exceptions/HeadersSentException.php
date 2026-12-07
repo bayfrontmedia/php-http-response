@@ -9,7 +9,7 @@
 
 declare(strict_types=1);
 
-namespace Bayfront\HttpResponse;
+namespace Bayfront\HttpResponse\Exceptions;
 
 class HeadersSentException extends HttpResponseException
 {
