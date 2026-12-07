@@ -24,6 +24,8 @@ final class RecordingEmitter implements EmitterInterface
 
     public ?string $body = null;
 
+    public ?string $file = null;
+
     public function headersSentAt(): ?string
     {
         return $this->sent_at;
@@ -47,6 +49,11 @@ final class RecordingEmitter implements EmitterInterface
     public function body(string $body): void
     {
         $this->body = $body;
+    }
+
+    public function file(string $path): void
+    {
+        $this->file = $path;
     }
 
 }

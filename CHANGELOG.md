@@ -22,12 +22,16 @@ v3 contains breaking changes:
 - `getStatusCode()` returns an `int`. Use `getReasonPhrase()` for the reason phrase.
 - `getHeaders()` returns each header's values as an array (`['Content-Type' => ['text/html']]`).
 - Header values must be strings: `setHeaders(['X-Rate-Limit-Remaining' => 99])` throws, use `'99'`.
-- Header names and values are validated, and invalid ones throw `InvalidHeaderException`.
+- Header names and values are validated, and invalid ones (including an empty array of values) throw `InvalidHeaderException`.
 - `setStatusCode()` accepts any code from 100 to 599, and the reason phrase list only contains IANA registered codes.
 - `redirect()` no longer calls `exit`, no longer resets headers set beforehand, and clears the body. Call `exit` yourself if needed.
 - `send()` throws `HeadersSentException` if output has already started, and does not send a body for 1xx, 204 and 304 responses or HEAD requests.
 - `sendJson()` sends `application/json; charset=utf-8`, escapes HTML characters by default, and throws `JsonException` if encoding fails.
-- Exceptions have moved to the `Bayfront\HttpResponse\Exceptions` namespace, e.g. `Bayfront\HttpResponse\InvalidStatusCodeException` is now `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`.
+- `removeHeaders()` also removes headers set with `setHeaders()`. Previously, a header set with `setHeaders()` was still sent.
+- A response can only be sent once: sending it again throws `ResponseSentException`, even after `reset()`.
+- `EmitterInterface` implementations must implement `file()`.
+- Exceptions have moved to the `Bayfront\HttpResponse\Exceptions` namespace, 
+  e.g. `Bayfront\HttpResponse\InvalidStatusCodeException` is now `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`.
 - All exceptions extend `Bayfront\HttpResponse\Exceptions\HttpResponseException`.
 
 ### Added
@@ -35,11 +39,16 @@ v3 contains breaking changes:
 - Added `getReasonPhrase` method
 - Added `safeRedirect` method, which only allows relative paths and allowed hosts
 - Added `fromPsr7` method to create a response from a PSR-7 response
+- Added `hasHeader`, `getHeader` and `removeHeader` methods
+- Added `sendFile` method, which streams a file without loading it into memory
+- Added `isSent` method, and protection against sending a response more than once
 - Added `EmitterInterface` and `NativeEmitter`, so responses can be sent without PHP's native functions
 - Added support for multiple values for a header (e.g. `Set-Cookie`)
 - Added `$flags` parameter to `sendJson`, which now also accepts `JsonSerializable`
-- Added `HttpResponseException` base exception, plus `InvalidHeaderException`, `InvalidUrlException` and `HeadersSentException`
-- Added PHPUnit tests, PHPStan (level 9) and a GitHub Actions workflow which runs `composer analyse` and `composer test` on PHP 8.4 and 8.5
+- Added `HttpResponseException` base exception, plus `HeadersSentException`, `InvalidFileException`, 
+  `InvalidHeaderException`, `InvalidUrlException` and `ResponseSentException`
+- Added PHPUnit tests, PHPStan (level 9) and a GitHub Actions workflow which runs `composer analyse` 
+  and `composer test` on PHP 8.4 and 8.5
 
 ### Changed
 
@@ -51,6 +60,8 @@ v3 contains breaking changes:
 - Status code phrases now only include IANA registered codes
 - `redirect` no longer calls `exit` or resets headers, and clears the body
 - `send` throws `HeadersSentException` if output has already started
+- `send`, `sendJson`, `redirect` and `safeRedirect` throw `ResponseSentException` if the response has already been sent
+- `removeHeaders` also removes headers set with `setHeaders`
 - `send` does not send a body for 1xx, 204 and 304 responses or HEAD requests
 - `sendJson` sends `charset=utf-8` and escapes HTML characters by default
 - `Response` is now `final`, and uses strict types

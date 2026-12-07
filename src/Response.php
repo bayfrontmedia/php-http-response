@@ -7,9 +7,11 @@ namespace Bayfront\HttpResponse;
 use Bayfront\HttpResponse\Emitter\EmitterInterface;
 use Bayfront\HttpResponse\Emitter\NativeEmitter;
 use Bayfront\HttpResponse\Exceptions\HeadersSentException;
+use Bayfront\HttpResponse\Exceptions\InvalidFileException;
 use Bayfront\HttpResponse\Exceptions\InvalidHeaderException;
 use Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException;
 use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
+use Bayfront\HttpResponse\Exceptions\ResponseSentException;
 use JsonException;
 use JsonSerializable;
 use Psr\Http\Message\ResponseInterface;
@@ -117,6 +119,8 @@ final class Response
 
     private string $body = '';
 
+    private bool $sent = false;
+
     /**
      * @param EmitterInterface|null $emitter (Defaults to PHP's native header functions and output)
      */
@@ -163,6 +167,8 @@ final class Response
 
     /**
      * Resets status code, headers, headers to be removed and body.
+     *
+     * This does not allow a response which has been sent to be sent again.
      *
      * @return self
      */
@@ -234,8 +240,11 @@ final class Response
      */
 
     /**
-     * Sets header names to be removed when the response is sent.
-     * This removes headers which were set outside this class (e.g. X-Powered-By).
+     * Removes headers from the response.
+     *
+     * Headers set with setHeaders() are removed, and headers which were set outside
+     * this class (e.g. X-Powered-By) are removed when the response is sent.
+     * Header names are case-insensitive. Headers set after this method is called are sent.
      *
      * @param list<string> $headers (Header names)
      * @return self
@@ -245,12 +254,34 @@ final class Response
     {
 
         foreach ($headers as $name) {
-
-            $this->validateHeaderName($name);
-
-            $this->remove_headers[strtolower($name)] = $name;
-
+            $this->removeHeader($name);
         }
+
+        return $this;
+
+    }
+
+    /**
+     * Removes a header from the response.
+     *
+     * The header is removed if it was set with setHeaders(), and if it was set outside
+     * this class (e.g. X-Powered-By) it is removed when the response is sent.
+     * Header names are case-insensitive. Headers set after this method is called are sent.
+     *
+     * @param string $name
+     * @return self
+     * @throws InvalidHeaderException
+     */
+    public function removeHeader(string $name): self
+    {
+
+        $this->validateHeaderName($name);
+
+        $key = strtolower($name);
+
+        unset($this->headers[$key]);
+
+        $this->remove_headers[$key] = $name;
 
         return $this;
 
@@ -261,7 +292,8 @@ final class Response
      *
      * Header names are case-insensitive: setting a header replaces any existing
      * header with the same name. Use an array of values to send the same header
-     * more than once (e.g. Set-Cookie). Values containing CR, LF or NUL characters are rejected.
+     * more than once (e.g. Set-Cookie). Empty arrays, and values containing CR, LF or NUL characters,
+     * are rejected. Use removeHeader() to remove a header.
      *
      * @param array<string, string|array<string>> $headers (Header name => value, or array of values)
      * @return self
@@ -275,6 +307,10 @@ final class Response
             $this->validateHeaderName($name); // Also rejects integer keys (a list instead of name => value)
 
             $values = is_array($value) ? array_values($value) : [$value];
+
+            if ($values === []) {
+                throw new InvalidHeaderException('No values given for header: ' . $name);
+            }
 
             foreach ($values as $v) {
                 $this->validateHeaderValue($name, $v);
@@ -307,6 +343,33 @@ final class Response
 
         return $headers;
 
+    }
+
+    /**
+     * Checks if a header has been set to be sent with the response.
+     *
+     * Header names are case-insensitive. Headers set outside this class are not checked.
+     *
+     * @param string $name
+     * @return bool
+     */
+    public function hasHeader(string $name): bool
+    {
+        return isset($this->headers[strtolower($name)]);
+    }
+
+    /**
+     * Returns the values of a header to be sent with the response,
+     * or an empty array if the header has not been set.
+     *
+     * Header names are case-insensitive. Headers set outside this class are not returned.
+     *
+     * @param string $name
+     * @return list<string>
+     */
+    public function getHeader(string $name): array
+    {
+        return $this->headers[strtolower($name)]['values'] ?? [];
     }
 
     /**
@@ -378,21 +441,140 @@ final class Response
      */
 
     /**
+     * Has the response been sent?
+     *
+     * @return bool
+     */
+    public function isSent(): bool
+    {
+        return $this->sent;
+    }
+
+    /**
      * Sends response.
      *
      * The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
+     * A response can only be sent once.
      *
      * @return void
      * @throws HeadersSentException
+     * @throws ResponseSentException
      */
     public function send(): void
     {
+
+        $this->ensureSendable();
+
+        $this->emitHead();
+
+        if ($this->body !== '' && $this->allowsBody()) {
+            $this->emitter->body($this->body);
+        }
+
+    }
+
+    /**
+     * Sends a file as the response body, without loading it into memory.
+     *
+     * Content-Type, Content-Length, Content-Disposition and X-Content-Type-Options: nosniff
+     * headers are set. The filename is encoded so non-ASCII names are supported.
+     * Any body which has been set is not sent.
+     * The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
+     *
+     * The path is not checked: never pass user input to this method.
+     *
+     * @param string $path
+     * @param string|null $filename (Filename to show the client; defaults to the file's name)
+     * @param string $content_type
+     * @param bool $inline (Display in the browser instead of downloading)
+     * @return void
+     * @throws HeadersSentException
+     * @throws InvalidFileException
+     * @throws InvalidHeaderException
+     * @throws ResponseSentException
+     */
+    public function sendFile(string $path, ?string $filename = null, string $content_type = 'application/octet-stream', bool $inline = false): void
+    {
+
+        $this->ensureSendable();
+
+        $size = is_file($path) && is_readable($path) ? filesize($path) : false;
+
+        if ($size === false) {
+            throw new InvalidFileException('Unable to send file: file does not exist or is not readable');
+        }
+
+        if ($filename === null || $filename === '') {
+            $filename = basename($path);
+        }
+
+        $this->setHeaders([
+            'Content-Type' => $content_type,
+            'Content-Length' => (string)$size,
+            'Content-Disposition' => $this->contentDisposition($filename, $inline),
+            'X-Content-Type-Options' => 'nosniff'
+        ])->setBody('');
+
+        $this->emitHead();
+
+        if ($this->allowsBody()) {
+            $this->emitter->file($path);
+        }
+
+    }
+
+    /**
+     * Builds a Content-Disposition value with an ASCII filename,
+     * and a UTF-8 filename* if the filename contains other characters (RFC 6266).
+     *
+     * @param string $filename
+     * @param bool $inline
+     * @return string
+     */
+    private function contentDisposition(string $filename, bool $inline): string
+    {
+
+        $ascii = (string)preg_replace('/[^\x20-\x7E]|["\\\\%]/', '_', $filename);
+
+        $value = ($inline ? 'inline' : 'attachment') . '; filename="' . $ascii . '"';
+
+        if ($ascii !== $filename) {
+            $value .= "; filename*=UTF-8''" . rawurlencode($filename);
+        }
+
+        return $value;
+
+    }
+
+    /**
+     * @return void
+     * @throws HeadersSentException
+     * @throws ResponseSentException
+     */
+    private function ensureSendable(): void
+    {
+
+        if ($this->sent) {
+            throw new ResponseSentException('Unable to send response: response has already been sent');
+        }
 
         $sent_at = $this->emitter->headersSentAt();
 
         if ($sent_at !== null) {
             throw new HeadersSentException('Unable to send response: headers already sent (output started at ' . $sent_at . ')');
         }
+
+    }
+
+    /**
+     * Sends status code and headers, and marks the response as sent.
+     *
+     * @return void
+     */
+    private function emitHead(): void
+    {
+
+        $this->sent = true;
 
         $this->emitter->status($this->status_code);
 
@@ -412,10 +594,6 @@ final class Response
 
             }
 
-        }
-
-        if ($this->body !== '' && $this->allowsBody()) {
-            $this->emitter->body($this->body);
         }
 
     }
@@ -450,9 +628,12 @@ final class Response
      * @throws HeadersSentException
      * @throws InvalidHeaderException
      * @throws JsonException
+     * @throws ResponseSentException
      */
     public function sendJson(array|JsonSerializable $data, int $flags = self::DEFAULT_JSON_FLAGS): void
     {
+
+        $this->ensureSendable();
 
         $this->setHeaders([
             'Content-Type' => 'application/json; charset=utf-8'
@@ -475,9 +656,12 @@ final class Response
      * @throws InvalidStatusCodeException
      * @throws InvalidHeaderException
      * @throws HeadersSentException
+     * @throws ResponseSentException
      */
     public function redirect(string $url, int $status = 302): void
     {
+
+        $this->ensureSendable();
 
         if ($status < 300 || $status > 399) {
             throw new InvalidStatusCodeException('Unable to redirect: invalid status code (' . $status . ')');
@@ -506,6 +690,7 @@ final class Response
      * @throws InvalidStatusCodeException
      * @throws InvalidHeaderException
      * @throws HeadersSentException
+     * @throws ResponseSentException
      */
     public function safeRedirect(string $url, array $allowed_hosts = [], int $status = 302): void
     {

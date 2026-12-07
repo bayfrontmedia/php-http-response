@@ -53,4 +53,12 @@ interface EmitterInterface
      */
     public function body(string $body): void;
 
+    /**
+     * Writes the contents of a file as the response body, without loading it into memory.
+     *
+     * @param string $path
+     * @return void
+     */
+    public function file(string $path): void;
+
 }

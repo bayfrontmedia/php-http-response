@@ -53,9 +53,15 @@ $response->setStatusCode(201)
     ->send();
 ```
 
+### Exceptions
+
+All exceptions thrown by this library extend `Bayfront\HttpResponse\Exceptions\HttpResponseException`
+so you can catch exceptions as narrowly or broadly as you like.
+
 ### Emitters
 
-The constructor accepts an optional `$emitter` (`EmitterInterface|null`), which defaults to PHP's native header functions and output.
+The constructor accepts an optional `$emitter` (`EmitterInterface|null`), 
+which defaults to PHP's native header functions and output.
 To send responses another way (for example in a long-running runtime, or to record them in tests),
 pass an implementation of `Bayfront\HttpResponse\Emitter\EmitterInterface`:
 
@@ -71,11 +77,16 @@ $response = new Response(new MyEmitter());
 - [getStatusCode](#getstatuscode)
 - [getReasonPhrase](#getreasonphrase)
 - [removeHeaders](#removeheaders)
+- [removeHeader](#removeheader)
 - [setHeaders](#setheaders)
 - [getHeaders](#getheaders)
+- [hasHeader](#hasheader)
+- [getHeader](#getheader)
 - [setBody](#setbody)
 - [getBody](#getbody)
+- [isSent](#issent)
 - [send](#send)
+- [sendFile](#sendfile)
 - [sendJson](#sendjson)
 - [redirect](#redirect)
 - [safeRedirect](#saferedirect)
@@ -111,6 +122,8 @@ Response::fromPsr7($psr_response)->send();
 **Description:**
 
 Resets status code, headers, headers to be removed and body.
+
+This does not allow a response which has been sent to be sent again.
 
 **Parameters:**
 
@@ -195,8 +208,11 @@ echo $response->getReasonPhrase(); // OK
 
 **Description:**
 
-Sets header names to be removed when the response is sent.
-This removes headers which were set outside this class (e.g. `X-Powered-By`).
+Removes headers from the response.
+
+Headers set with `setHeaders()` are removed, and headers which were set outside
+this class (e.g. `X-Powered-By`) are removed when the response is sent.
+Header names are case-insensitive. Headers set after this method is called are sent.
 
 **Parameters:**
 
@@ -218,6 +234,34 @@ $response->removeHeaders([
 ]);
 ```
 
+## removeHeader
+
+**Description:**
+
+Removes a header from the response.
+
+The header is removed if it was set with `setHeaders()`, and if it was set outside
+this class (e.g. `X-Powered-By`) it is removed when the response is sent.
+Header names are case-insensitive. Headers set after this method is called are sent.
+
+**Parameters:**
+
+- `$name` (string)
+
+**Returns:**
+
+- (self)
+
+**Throws:**
+
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
+
+**Example:**
+
+```php
+$response->removeHeader('X-Powered-By');
+```
+
 ## setHeaders
 
 **Description:**
@@ -226,7 +270,8 @@ Sets headers to be sent with the response.
 
 Header names are case-insensitive: setting a header replaces any existing
 header with the same name. Use an array of values to send the same header
-more than once (e.g. `Set-Cookie`). Values containing CR, LF or NUL characters are rejected.
+more than once (e.g. `Set-Cookie`). Empty arrays, and values containing CR, LF or NUL characters,
+are rejected. Use [removeHeader](#removeheader) to remove a header.
 
 **Parameters:**
 
@@ -273,6 +318,53 @@ Returns headers to be sent with the response, as header name => array of values.
 print_r($response->getHeaders());
 ```
 
+## hasHeader
+
+**Description:**
+
+Checks if a header has been set to be sent with the response.
+
+Header names are case-insensitive. Headers set outside this class are not checked.
+
+**Parameters:**
+
+- `$name` (string)
+
+**Returns:**
+
+- (bool)
+
+**Example:**
+
+```php
+if (!$response->hasHeader('Cache-Control')) {
+    $response->setHeaders(['Cache-Control' => 'no-store']);
+}
+```
+
+## getHeader
+
+**Description:**
+
+Returns the values of a header to be sent with the response,
+or an empty array if the header has not been set.
+
+Header names are case-insensitive. Headers set outside this class are not returned.
+
+**Parameters:**
+
+- `$name` (string)
+
+**Returns:**
+
+- (array)
+
+**Example:**
+
+```php
+print_r($response->getHeader('Set-Cookie'));
+```
+
 ## setBody
 
 **Description:**
@@ -313,12 +405,36 @@ Returns body to be sent with the response.
 echo $response->getBody();
 ```
 
+## isSent
+
+**Description:**
+
+Has the response been sent?
+
+**Parameters:**
+
+- None
+
+**Returns:**
+
+- (bool)
+
+**Example:**
+
+```php
+if (!$response->isSent()) {
+    $response->send();
+}
+```
+
 ## send
 
 **Description:**
 
 Sends response.
+
 The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
+A response can only be sent once.
 
 **Parameters:**
 
@@ -331,11 +447,50 @@ The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
 **Throws:**
 
 - `Bayfront\HttpResponse\Exceptions\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\ResponseSentException`
 
 **Example:**
 
 ```php
 $response->send();
+```
+
+## sendFile
+
+**Description:**
+
+Sends a file as the response body, without loading it into memory.
+
+`Content-Type`, `Content-Length`, `Content-Disposition` and `X-Content-Type-Options: nosniff`
+headers are set. The filename is encoded so non-ASCII names are supported.
+Any body which has been set is not sent.
+The body is not sent for 1xx, 204 and 304 responses, or for HEAD requests.
+
+> [!WARNING]
+> The path is not checked: never pass user input to this method.
+
+**Parameters:**
+
+- `$path` (string)
+- `$filename = null` (string|null): Filename to show the client; defaults to the file's name
+- `$content_type = 'application/octet-stream'` (string)
+- `$inline = false` (bool): Display in the browser instead of downloading
+
+**Returns:**
+
+- (void)
+
+**Throws:**
+
+- `Bayfront\HttpResponse\Exceptions\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\InvalidFileException`
+- `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
+- `Bayfront\HttpResponse\Exceptions\ResponseSentException`
+
+**Example:**
+
+```php
+$response->sendFile('/var/reports/2026-12.csv', 'December report.csv', 'text/csv');
 ```
 
 ## sendJson
@@ -361,6 +516,7 @@ By default, `<`, `>`, `&`, `'` and `"` are escaped so the output is safe to embe
 - `Bayfront\HttpResponse\Exceptions\HeadersSentException`
 - `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 - `JsonException`
+- `Bayfront\HttpResponse\Exceptions\ResponseSentException`
 
 **Example:**
 
@@ -401,6 +557,7 @@ Execution is not stopped: call `exit` after this method if required.
 - `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
 - `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 - `Bayfront\HttpResponse\Exceptions\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\ResponseSentException`
 
 **Example:**
 
@@ -434,6 +591,7 @@ and other schemes (`javascript:`, `data:`, etc.) are rejected.
 - `Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException`
 - `Bayfront\HttpResponse\Exceptions\InvalidHeaderException`
 - `Bayfront\HttpResponse\Exceptions\HeadersSentException`
+- `Bayfront\HttpResponse\Exceptions\ResponseSentException`
 
 **Example:**
 

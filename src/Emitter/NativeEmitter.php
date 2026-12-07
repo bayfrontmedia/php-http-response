@@ -41,4 +41,9 @@ final class NativeEmitter implements EmitterInterface
         echo $body;
     }
 
+    public function file(string $path): void
+    {
+        readfile($path);
+    }
+
 }

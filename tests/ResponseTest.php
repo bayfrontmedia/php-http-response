@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Bayfront\HttpResponse\Tests;
 
 use Bayfront\HttpResponse\Exceptions\HeadersSentException;
+use Bayfront\HttpResponse\Exceptions\InvalidFileException;
 use Bayfront\HttpResponse\Exceptions\InvalidHeaderException;
 use Bayfront\HttpResponse\Exceptions\InvalidStatusCodeException;
 use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
+use Bayfront\HttpResponse\Exceptions\ResponseSentException;
 use Bayfront\HttpResponse\Response;
 use JsonException;
 use JsonSerializable;
@@ -29,9 +31,30 @@ final class ResponseTest extends TestCase
         $this->response = new Response($this->emitter);
     }
 
+    /** @var list<string> */
+    private array $temp_files = [];
+
     protected function tearDown(): void
     {
+
         unset($_SERVER['REQUEST_METHOD']);
+
+        foreach ($this->temp_files as $file) {
+            @unlink($file);
+        }
+
+    }
+
+    private function tempFile(string $contents): string
+    {
+
+        $path = tempnam(sys_get_temp_dir(), 'http-response-test');
+        $this->assertIsString($path);
+        file_put_contents($path, $contents);
+        $this->temp_files[] = $path;
+
+        return $path;
+
     }
 
     // -------------------- Status code --------------------
@@ -96,6 +119,7 @@ final class ResponseTest extends TestCase
             'LF in value' => [['X-Test' => "a\nb"]],
             'NUL in value' => [['X-Test' => "a\0b"]],
             'CRLF in array value' => [['X-Test' => ['ok', "a\r\nb"]]],
+            'empty array value' => [['X-Test' => []]],
             'non-string value' => [['X-Test' => 1]],
             'colon in name' => [['X-Test: y' => 'a']],
             'space in name' => [['X Test' => 'a']],
@@ -303,6 +327,216 @@ final class ResponseTest extends TestCase
     {
         $this->expectException(InvalidUrlException::class);
         $this->response->safeRedirect($url, ['example.com']);
+    }
+
+    // -------------------- Single headers --------------------
+
+    public function testHasHeaderAndGetHeaderAreCaseInsensitive(): void
+    {
+
+        $this->response->setHeaders(['Set-Cookie' => ['a=1', 'b=2']]);
+
+        $this->assertTrue($this->response->hasHeader('set-cookie'));
+        $this->assertSame(['a=1', 'b=2'], $this->response->getHeader('SET-COOKIE'));
+
+    }
+
+    public function testMissingHeader(): void
+    {
+        $this->assertFalse($this->response->hasHeader('X-Missing'));
+        $this->assertSame([], $this->response->getHeader('X-Missing'));
+    }
+
+    public function testRemoveHeaderRemovesHeaderSetOnResponse(): void
+    {
+
+        $this->response->setHeaders(['X-Test' => 'a', 'X-Keep' => 'b'])
+            ->removeHeader('x-test')
+            ->send();
+
+        $this->assertFalse($this->response->hasHeader('X-Test'));
+        $this->assertSame(['x-test'], $this->emitter->removed);
+        $this->assertSame([['X-Keep: b', true]], $this->emitter->headers);
+
+    }
+
+    public function testHeaderSetAfterRemoveHeaderIsSent(): void
+    {
+
+        $this->response->removeHeader('X-Test')
+            ->setHeaders(['X-Test' => 'a'])
+            ->send();
+
+        $this->assertSame(['X-Test'], $this->emitter->removed);
+        $this->assertSame([['X-Test: a', true]], $this->emitter->headers);
+
+    }
+
+    public function testRemoveHeadersRemovesHeadersSetOnResponse(): void
+    {
+        $this->response->setHeaders(['X-A' => 'a', 'X-B' => 'b'])->removeHeaders(['X-A', 'X-B']);
+        $this->assertSame([], $this->response->getHeaders());
+    }
+
+    public function testRemoveHeaderRejectsInvalidName(): void
+    {
+        $this->expectException(InvalidHeaderException::class);
+        $this->response->removeHeader('X Test');
+    }
+
+    // -------------------- Send once --------------------
+
+    public function testIsSent(): void
+    {
+        $this->assertFalse($this->response->isSent());
+        $this->response->send();
+        $this->assertTrue($this->response->isSent());
+    }
+
+    /**
+     * @return array<string, array{callable(Response): void}>
+     */
+    public static function secondSends(): array
+    {
+        return [
+            'send' => [fn(Response $r) => $r->send()],
+            'sendJson' => [fn(Response $r) => $r->sendJson(['a' => 1])],
+            'redirect' => [fn(Response $r) => $r->redirect('/login')],
+            'safeRedirect' => [fn(Response $r) => $r->safeRedirect('/login')],
+            'sendFile' => [fn(Response $r) => $r->sendFile(__FILE__)],
+        ];
+    }
+
+    #[DataProvider('secondSends')]
+    public function testResponseCanOnlyBeSentOnce(callable $second_send): void
+    {
+
+        $this->response->setHeaders(['X-Test' => 'a'])->send();
+
+        try {
+            $second_send($this->response);
+            $this->fail('Expected ResponseSentException');
+        } catch (ResponseSentException) {
+            // The first response is unchanged
+            $this->assertSame(['X-Test' => ['a']], $this->response->getHeaders());
+            $this->assertSame(200, $this->response->getStatusCode());
+        }
+
+    }
+
+    public function testResetDoesNotAllowResending(): void
+    {
+
+        $this->response->send();
+
+        $this->expectException(ResponseSentException::class);
+        $this->response->reset()->send();
+
+    }
+
+    public function testFailedSendCanBeRetried(): void
+    {
+
+        $this->emitter->sent_at = 'index.php:10';
+
+        try {
+            $this->response->send();
+            $this->fail('Expected HeadersSentException');
+        } catch (HeadersSentException) {
+            $this->assertFalse($this->response->isSent());
+        }
+
+    }
+
+    // -------------------- Send file --------------------
+
+    public function testSendFile(): void
+    {
+
+        $path = $this->tempFile('file contents');
+
+        $this->response->setBody('ignored')->sendFile($path, 'report.csv', 'text/csv');
+
+        $this->assertSame([
+            ['Content-Type: text/csv', true],
+            ['Content-Length: 13', true],
+            ['Content-Disposition: attachment; filename="report.csv"', true],
+            ['X-Content-Type-Options: nosniff', true],
+        ], $this->emitter->headers);
+        $this->assertSame($path, $this->emitter->file);
+        $this->assertNull($this->emitter->body);
+
+    }
+
+    public function testSendFileDefaults(): void
+    {
+
+        $path = $this->tempFile('x');
+
+        $this->response->sendFile($path);
+
+        $this->assertSame(['application/octet-stream'], $this->response->getHeader('Content-Type'));
+        $this->assertSame(['attachment; filename="' . basename($path) . '"'], $this->response->getHeader('Content-Disposition'));
+
+    }
+
+    public function testSendFileInline(): void
+    {
+        $this->response->sendFile($this->tempFile('x'), 'image.png', 'image/png', true);
+        $this->assertSame(['inline; filename="image.png"'], $this->response->getHeader('Content-Disposition'));
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function filenames(): array
+    {
+        return [
+            'non-ASCII' => ['résumé.pdf', 'attachment; filename="r__sum__.pdf"; filename*=UTF-8\'\'r%C3%A9sum%C3%A9.pdf'],
+            'quote' => ['a"b.txt', 'attachment; filename="a_b.txt"; filename*=UTF-8\'\'a%22b.txt'],
+            'backslash' => ['a\\b.txt', 'attachment; filename="a_b.txt"; filename*=UTF-8\'\'a%5Cb.txt'],
+            'percent' => ['100%.txt', 'attachment; filename="100_.txt"; filename*=UTF-8\'\'100%25.txt'],
+            'line break' => ["a\r\nb.txt", 'attachment; filename="a__b.txt"; filename*=UTF-8\'\'a%0D%0Ab.txt'],
+        ];
+    }
+
+    #[DataProvider('filenames')]
+    public function testSendFileEncodesFilename(string $filename, string $expected): void
+    {
+        $this->response->sendFile($this->tempFile('x'), $filename);
+        $this->assertSame([$expected], $this->response->getHeader('Content-Disposition'));
+    }
+
+    public function testSendFileDoesNotSendBodyForHeadRequests(): void
+    {
+
+        $_SERVER['REQUEST_METHOD'] = 'HEAD';
+
+        $this->response->sendFile($this->tempFile('file contents'));
+
+        $this->assertSame(['13'], $this->response->getHeader('Content-Length'));
+        $this->assertNull($this->emitter->file);
+
+    }
+
+    public function testSendFileThrowsForMissingFile(): void
+    {
+
+        $this->expectException(InvalidFileException::class);
+        $this->response->sendFile(sys_get_temp_dir() . '/does-not-exist-' . uniqid());
+
+    }
+
+    public function testSendFileThrowsForDirectory(): void
+    {
+        $this->expectException(InvalidFileException::class);
+        $this->response->sendFile(sys_get_temp_dir());
+    }
+
+    public function testNativeEmitterStreamsFile(): void
+    {
+        $this->expectOutputString('file contents');
+        (new Response())->sendFile($this->tempFile('file contents'));
     }
 
     // -------------------- PSR-7 --------------------
