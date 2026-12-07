@@ -272,6 +272,7 @@ Header names are case-insensitive: setting a header replaces any existing
 header with the same name. Use an array of values to send the same header
 more than once (e.g. `Set-Cookie`). Empty arrays, and values containing CR, LF or NUL characters,
 are rejected. Use [removeHeader](#removeheader) to remove a header.
+If any header is rejected, no headers are set.
 
 **Parameters:**
 
@@ -461,6 +462,9 @@ $response->send();
 
 Sends a file as the response body, without loading it into memory.
 
+When using the default emitter, end any output buffers started with `ob_start()` before calling this method,
+otherwise the whole file is held in the buffer.
+
 `Content-Type`, `Content-Length`, `Content-Disposition` and `X-Content-Type-Options: nosniff`
 headers are set. The filename is encoded so non-ASCII names are supported.
 Any body which has been set is not sent.
@@ -536,6 +540,8 @@ $response->sendJson([
 
 Redirects to a given URL using a given status code.
 
+Only 301, 302, 303, 307 and 308 are accepted: other 3xx codes (e.g. 304 Not Modified) do not redirect.
+
 Existing headers (e.g. `Set-Cookie`) are kept and the body is cleared.
 Execution is not stopped: call `exit` after this method if required.
 
@@ -546,7 +552,7 @@ Execution is not stopped: call `exit` after this method if required.
 **Parameters:**
 
 - `$url` (string)
-- `$status = 302` (int): HTTP status code from 300 to 399
+- `$status = 302` (int): HTTP status code: 301, 302, 303, 307 or 308
 
 **Returns:**
 
@@ -579,7 +585,7 @@ and other schemes (`javascript:`, `data:`, etc.) are rejected.
 
 - `$url` (string)
 - `$allowed_hosts = []` (array): Hosts allowed for absolute URLs, case-insensitive
-- `$status = 302` (int): HTTP status code from 300 to 399
+- `$status = 302` (int): HTTP status code: 301, 302, 303, 307 or 308
 
 **Returns:**
 
@@ -598,8 +604,11 @@ and other schemes (`javascript:`, `data:`, etc.) are rejected.
 ```php
 use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
 
+// Query parameters can be arrays (e.g. ?return_to[]=x), so check the type first
+$return_to = $_GET['return_to'] ?? '/';
+
 try {
-    $response->safeRedirect($_GET['return_to'] ?? '/', ['www.example.com']);
+    $response->safeRedirect(is_string($return_to) ? $return_to : '/', ['www.example.com']);
 } catch (InvalidUrlException) {
     $response->redirect('/');
 }

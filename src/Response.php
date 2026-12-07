@@ -89,6 +89,11 @@ final class Response
     ];
 
     /**
+     * Status codes which redirect to the Location header.
+     */
+    private const REDIRECT_STATUS_CODES = [301, 302, 303, 307, 308];
+
+    /**
      * Valid header field name (RFC 9110 token).
      */
     private const HEADER_NAME_PATTERN = '/^[!#$%&\'*+\-.^_`|~0-9A-Za-z]+$/';
@@ -294,6 +299,7 @@ final class Response
      * header with the same name. Use an array of values to send the same header
      * more than once (e.g. Set-Cookie). Empty arrays, and values containing CR, LF or NUL characters,
      * are rejected. Use removeHeader() to remove a header.
+     * If any header is rejected, no headers are set.
      *
      * @param array<string, string|array<string>> $headers (Header name => value, or array of values)
      * @return self
@@ -301,6 +307,10 @@ final class Response
      */
     public function setHeaders(array $headers): self
     {
+
+        // Validate every header before setting any
+
+        $valid = [];
 
         foreach ($headers as $name => $value) {
 
@@ -316,11 +326,15 @@ final class Response
                 $this->validateHeaderValue($name, $v);
             }
 
-            $this->headers[strtolower($name)] = [
+            $valid[strtolower($name)] = [
                 'name' => $name,
                 'values' => $values
             ];
 
+        }
+
+        foreach ($valid as $key => $header) {
+            $this->headers[$key] = $header;
         }
 
         return $this;
@@ -475,6 +489,9 @@ final class Response
 
     /**
      * Sends a file as the response body, without loading it into memory.
+     *
+     * When using the default emitter, end any output buffers started with ob_start() before calling this method,
+     * otherwise the whole file is held in the buffer.
      *
      * Content-Type, Content-Length, Content-Disposition and X-Content-Type-Options: nosniff
      * headers are set. The filename is encoded so non-ASCII names are supported.
@@ -635,14 +652,20 @@ final class Response
 
         $this->ensureSendable();
 
+        // Encode first, so the response is unchanged if encoding fails
+
+        $body = json_encode($data, $flags | JSON_THROW_ON_ERROR);
+
         $this->setHeaders([
             'Content-Type' => 'application/json; charset=utf-8'
-        ])->setBody(json_encode($data, $flags | JSON_THROW_ON_ERROR))->send();
+        ])->setBody($body)->send();
 
     }
 
     /**
      * Redirects to a given URL using a given status code.
+     *
+     * Only 301, 302, 303, 307 and 308 are accepted: other 3xx codes (e.g. 304 Not Modified) do not redirect.
      *
      * Existing headers (e.g. Set-Cookie) are kept and the body is cleared.
      * Execution is not stopped: call exit after this method if required.
@@ -651,7 +674,7 @@ final class Response
      * Use safeRedirect() for URLs which may come from user input.
      *
      * @param string $url
-     * @param int $status (HTTP status code from 300 to 399)
+     * @param int $status (HTTP status code: 301, 302, 303, 307 or 308)
      * @return void
      * @throws InvalidStatusCodeException
      * @throws InvalidHeaderException
@@ -663,7 +686,7 @@ final class Response
 
         $this->ensureSendable();
 
-        if ($status < 300 || $status > 399) {
+        if (!in_array($status, self::REDIRECT_STATUS_CODES, true)) {
             throw new InvalidStatusCodeException('Unable to redirect: invalid status code (' . $status . ')');
         }
 
@@ -684,7 +707,7 @@ final class Response
      *
      * @param string $url
      * @param list<string> $allowed_hosts (Hosts allowed for absolute URLs, case-insensitive)
-     * @param int $status (HTTP status code from 300 to 399)
+     * @param int $status (HTTP status code: 301, 302, 303, 307 or 308)
      * @return void
      * @throws InvalidUrlException
      * @throws InvalidStatusCodeException

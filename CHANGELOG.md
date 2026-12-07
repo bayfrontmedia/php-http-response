@@ -25,6 +25,7 @@ v3 contains breaking changes:
 - Header names and values are validated, and invalid ones (including an empty array of values) throw `InvalidHeaderException`.
 - `setStatusCode()` accepts any code from 100 to 599, and the reason phrase list only contains IANA registered codes.
 - `redirect()` no longer calls `exit`, no longer resets headers set beforehand, and clears the body. Call `exit` yourself if needed.
+- `redirect()` only accepts status codes 301, 302, 303, 307 and 308. Other 3xx codes throw `InvalidStatusCodeException`.
 - `send()` throws `HeadersSentException` if output has already started, and does not send a body for 1xx, 204 and 304 responses or HEAD requests.
 - `sendJson()` sends `application/json; charset=utf-8`, escapes HTML characters by default, and throws `JsonException` if encoding fails.
 - `removeHeaders()` also removes headers set with `setHeaders()`. Previously, a header set with `setHeaders()` was still sent.
@@ -59,6 +60,8 @@ v3 contains breaking changes:
 - `setStatusCode` accepts any code from 100 to 599
 - Status code phrases now only include IANA registered codes
 - `redirect` no longer calls `exit` or resets headers, and clears the body
+- `redirect` only accepts status codes 301, 302, 303, 307 and 308
+- `setHeaders` sets no headers if any header is rejected
 - `send` throws `HeadersSentException` if output has already started
 - `send`, `sendJson`, `redirect` and `safeRedirect` throw `ResponseSentException` if the response has already been sent
 - `removeHeaders` also removes headers set with `setHeaders`

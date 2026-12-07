@@ -139,6 +139,20 @@ final class ResponseTest extends TestCase
         $this->response->setHeaders($headers);
     }
 
+    public function testInvalidHeaderSetsNoHeaders(): void
+    {
+
+        $this->response->setHeaders(['X-Existing' => 'a']);
+
+        try {
+            $this->response->setHeaders(['X-Existing' => 'b', 'X-New' => 'c', 'X-Bad' => "x\n"]);
+            $this->fail('Expected InvalidHeaderException');
+        } catch (InvalidHeaderException) {
+            $this->assertSame(['X-Existing' => ['a']], $this->response->getHeaders());
+        }
+
+    }
+
     public function testRemoveHeadersAccumulatesAcrossCalls(): void
     {
         $this->response->removeHeaders(['X-Powered-By'])
@@ -258,6 +272,22 @@ final class ResponseTest extends TestCase
         $this->response->sendJson(['bad' => "\xB1\x31"]);
     }
 
+    public function testSendJsonEncodingErrorLeavesResponseUnchanged(): void
+    {
+
+        $this->response->setHeaders(['Content-Type' => 'text/html'])->setBody('body');
+
+        try {
+            $this->response->sendJson(['bad' => "\xB1\x31"]);
+            $this->fail('Expected JsonException');
+        } catch (JsonException) {
+            $this->assertSame(['Content-Type' => ['text/html']], $this->response->getHeaders());
+            $this->assertSame('body', $this->response->getBody());
+            $this->assertFalse($this->response->isSent());
+        }
+
+    }
+
     // -------------------- Redirect --------------------
 
     public function testRedirectKeepsHeadersAndClearsBody(): void
@@ -271,10 +301,48 @@ final class ResponseTest extends TestCase
         $this->assertNull($this->emitter->body);
     }
 
-    public function testRedirectRejectsNonRedirectStatus(): void
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function redirectStatusCodes(): array
     {
-        $this->expectException(InvalidStatusCodeException::class);
-        $this->response->redirect('/login', 200);
+        return ['status 301' => [301], 'status 302' => [302], 'status 303' => [303], 'status 307' => [307], 'status 308' => [308]];
+    }
+
+    #[DataProvider('redirectStatusCodes')]
+    public function testRedirectAcceptsRedirectStatus(int $status): void
+    {
+        $this->response->redirect('/login', $status);
+        $this->assertSame($status, $this->emitter->status);
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function nonRedirectStatusCodes(): array
+    {
+        return [
+            'status 200' => [200],
+            'status 300' => [300],
+            'status 304' => [304],
+            'status 305' => [305],
+            'status 306' => [306],
+            'status 399' => [399],
+        ];
+    }
+
+    #[DataProvider('nonRedirectStatusCodes')]
+    public function testRedirectRejectsNonRedirectStatus(int $status): void
+    {
+
+        try {
+            $this->response->redirect('/login', $status);
+            $this->fail('Expected InvalidStatusCodeException');
+        } catch (InvalidStatusCodeException) {
+            $this->assertFalse($this->response->isSent());
+            $this->assertSame([], $this->response->getHeaders());
+        }
+
     }
 
     public function testRedirectRejectsHeaderInjection(): void
