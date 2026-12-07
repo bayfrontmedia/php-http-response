@@ -12,6 +12,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
 
+## [3.0.0] - Unreleased
+
+### Added
+
+- Added `getReasonPhrase` method
+- Added `safeRedirect` method, which only allows relative paths and allowed hosts
+- Added `fromPsr7` method to create a response from a PSR-7 response
+- Added `EmitterInterface` and `NativeEmitter`, so responses can be sent without PHP's native functions
+- Added support for multiple values for a header (e.g. `Set-Cookie`)
+- Added `$flags` parameter to `sendJson`, which now also accepts `JsonSerializable`
+- Added `HttpResponseException` base exception, plus `InvalidHeaderException`, `InvalidUrlException` and `HeadersSentException`
+- Added PHPUnit tests, PHPStan (level 9) and a GitHub Actions workflow which runs `composer analyse` and `composer test` on PHP 8.4 and 8.5
+
+### Changed
+
+- Requires PHP `^8.4`
+- `getStatusCode` returns an `int`
+- `getHeaders` returns an array of values for each header
+- Header names are case-insensitive
+- `setStatusCode` accepts any code from 100 to 599
+- Status code phrases now only include IANA registered codes
+- `redirect` no longer calls `exit` or resets headers, and clears the body
+- `send` throws `HeadersSentException` if output has already started
+- `send` does not send a body for 1xx, 204 and 304 responses or HEAD requests
+- `sendJson` sends `charset=utf-8` and escapes HTML characters by default
+- `Response` is now `final`, and uses strict types
+
+### Fixed
+
+- Fixed status code 205 phrase (`Reset Content`), and added 206 (`Partial Content`)
+- Fixed `reset` not clearing headers to be removed
+- Fixed `removeHeaders` overwriting names from previous calls
+- Fixed `sendJson` sending an empty body when encoding fails
+
+### Security
+
+- Header names and values are validated to prevent header injection
+
 ## [2.0.3] - 2024.12.26
 
 ### Fixed

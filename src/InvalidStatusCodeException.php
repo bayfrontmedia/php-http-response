@@ -7,11 +7,11 @@
  * @copyright 2020 Bayfront Media
  */
 
+declare(strict_types=1);
+
 namespace Bayfront\HttpResponse;
 
-use Exception;
-
-class InvalidStatusCodeException extends Exception
+class InvalidStatusCodeException extends HttpResponseException
 {
 
 }
