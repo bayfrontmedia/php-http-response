@@ -12,6 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
 
+## [2.1.0] - 2026.12.07
+
+### Added
+
+- Added `getReasonPhrase` method
+- Added `hasHeader` and `getHeader` methods
+- Added `isSent` method
+- Added `sendFile` method, which streams a file without loading it into memory
+- Added `safeRedirect` method, which only allows relative paths and allowed hosts
+- Added `HttpResponseException` base exception, which `InvalidStatusCodeException` now extends, 
+  plus `InvalidFileException` and `InvalidUrlException`
+- Added PHPUnit tests, PHPStan (level 9) and a GitHub Actions workflow which runs `composer analyse` 
+  and `composer test` on PHP 8.0 to 8.5
+- Tested up to PHP v8.5
+
+### Fixed
+
+- Fixed `redirect` ignoring the `$status` parameter, which always sent a `302` status code
+- Fixed `205` reason phrase (`Reset Content`), and added missing `206 Partial Content` status code
+
 ## [2.0.3] - 2024.12.26
 
 ### Fixed

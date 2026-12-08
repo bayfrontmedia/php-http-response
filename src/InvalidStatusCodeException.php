@@ -9,9 +9,9 @@
 
 namespace Bayfront\HttpResponse;
 
-use Exception;
+use Bayfront\HttpResponse\Exceptions\HttpResponseException;
 
-class InvalidStatusCodeException extends Exception
+class InvalidStatusCodeException extends HttpResponseException
 {
 
 }
