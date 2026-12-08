@@ -1,6 +1,9 @@
-<?php
+<?php /** @noinspection PhpPluralMixedCanBeReplacedWithArrayInspection */
 
 namespace Bayfront\HttpResponse;
+
+use Bayfront\HttpResponse\Exceptions\InvalidFileException;
+use Bayfront\HttpResponse\Exceptions\InvalidUrlException;
 
 class Response
 {
@@ -40,6 +43,9 @@ class Response
      * 5xx: Server Error - The server failed to fulfill an apparently valid request
      */
 
+    /**
+     * @var array<int, string>
+     */
     private array $valid_status_codes = [
         100 => 'Continue',
         101 => 'Switching Protocols',
@@ -50,7 +56,8 @@ class Response
         202 => 'Accepted',
         203 => 'Non-Authoritative Information',
         204 => 'No Content',
-        205 => 'Partial Content',
+        205 => 'Reset Content',
+        206 => 'Partial Content',
         207 => 'Multi-Status',
         208 => 'Already Reported',
         218 => 'This is fine',
@@ -137,7 +144,7 @@ class Response
     /**
      * Checks if a given status code is valid.
      *
-     * @param $status int
+     * @param int $status
      *
      * @return bool
      */
@@ -175,7 +182,7 @@ class Response
     /**
      * Returns the status code and associated phrase to be sent with response.
      *
-     * @return array
+     * @return array{code: int, phrase: string}
      */
 
     public function getStatusCode(): array
@@ -183,9 +190,20 @@ class Response
 
         return [
             'code' => $this->status_code,
-            'phrase' => $this->valid_status_codes[$this->status_code]
+            'phrase' => $this->getReasonPhrase()
         ];
 
+    }
+
+    /**
+     * Returns the reason phrase associated with the status code to be sent with response.
+     *
+     * @return string
+     */
+
+    public function getReasonPhrase(): string
+    {
+        return $this->valid_status_codes[$this->status_code] ?? '';
     }
 
     /*
@@ -194,12 +212,15 @@ class Response
      * ############################################################
      */
 
+    /**
+     * @var array<array-key, string>
+     */
     private array $remove_headers = [];
 
     /**
      * Sets header values to be removed with the response.
      *
-     * @param array $headers
+     * @param array<array-key, string> $headers (Header names)
      *
      * @return self
      */
@@ -217,12 +238,15 @@ class Response
 
     }
 
+    /**
+     * @var array<string, string|int|float>
+     */
     private array $headers = [];
 
     /**
      * Sets header values to be sent with the response.
      *
-     * @param $headers array
+     * @param array<string, string|int|float> $headers (Header name => value)
      *
      * @return self
      */
@@ -243,12 +267,57 @@ class Response
     /**
      * Returns array of headers to be sent with the response.
      *
-     * @return array
+     * @return array<string, string|int|float>
      */
 
     public function getHeaders(): array
     {
         return $this->headers;
+    }
+
+    /**
+     * Checks if a header has been set to be sent with the response.
+     *
+     * Header names are case-insensitive. Headers set outside this class are not checked.
+     *
+     * @param string $name
+     *
+     * @return bool
+     */
+
+    public function hasHeader(string $name): bool
+    {
+        return $this->getHeader($name) !== null;
+    }
+
+    /**
+     * Returns the value of a header to be sent with the response,
+     * or null if the header has not been set.
+     *
+     * Header names are case-insensitive. If the same header has been set more than once
+     * using a different case, the value which will be sent (the last one set) is returned.
+     * Headers set outside this class are not returned.
+     *
+     * @param string $name
+     *
+     * @return string|int|float|null
+     */
+
+    public function getHeader(string $name): string|int|float|null
+    {
+
+        $value = null;
+
+        foreach ($this->headers as $header => $v) {
+
+            if (strcasecmp((string)$header, $name) === 0) {
+                $value = $v;
+            }
+
+        }
+
+        return $value;
+
     }
 
     /*
@@ -262,7 +331,7 @@ class Response
     /**
      * Sets body to be sent with the response.
      *
-     * @param $body string
+     * @param string $body
      *
      * @return self
      */
@@ -277,7 +346,7 @@ class Response
     }
 
     /**
-     * Returns body to be sent with the response, or null if body has not been set.
+     * Returns body to be sent with the response.
      *
      * @return string
      */
@@ -293,18 +362,37 @@ class Response
      * ############################################################
      */
 
+    private bool $sent = false;
+
     /**
-     * Sends response.
+     * Has the response been sent?
+     *
+     * @return bool
+     */
+
+    public function isSent(): bool
+    {
+        return $this->sent;
+    }
+
+    /**
+     * Sends status code and headers, and marks the response as sent.
      *
      * @return void
      */
 
-    public function send(): void
+    private function _sendHeaders(): void
     {
+
+        $this->sent = true;
 
         // -------------------- Status code --------------------
 
         $protocol = $_SERVER['SERVER_PROTOCOL'] ?? 'HTTP/1.1';
+
+        if (!is_string($protocol)) {
+            $protocol = 'HTTP/1.1';
+        }
 
         $status = $this->getStatusCode();
 
@@ -328,6 +416,19 @@ class Response
 
         }
 
+    }
+
+    /**
+     * Sends response.
+     *
+     * @return void
+     */
+
+    public function send(): void
+    {
+
+        $this->_sendHeaders();
+
         // -------------------- Body --------------------
 
         if ($this->getBody() != '') {
@@ -337,9 +438,84 @@ class Response
     }
 
     /**
+     * Sends a file as the response body, without loading it into memory.
+     *
+     * End any output buffers started with ob_start() before calling this method,
+     * otherwise the whole file is held in the buffer.
+     *
+     * Content-Type, Content-Length, Content-Disposition and X-Content-Type-Options: nosniff
+     * headers are set. The filename is encoded so non-ASCII names are supported.
+     * Any body which has been set is not sent.
+     *
+     * The path is not checked: never pass user input to this method.
+     *
+     * @param string $path
+     * @param string|null $filename (Filename to show the client; defaults to the file's name)
+     * @param string $content_type
+     * @param bool $inline (Display in the browser instead of downloading)
+     *
+     * @return void
+     *
+     * @throws InvalidFileException
+     */
+
+    public function sendFile(string $path, ?string $filename = null, string $content_type = 'application/octet-stream', bool $inline = false): void
+    {
+
+        $size = is_file($path) && is_readable($path) ? filesize($path) : false;
+
+        if ($size === false) {
+            throw new InvalidFileException('Unable to send file: file does not exist or is not readable');
+        }
+
+        if ($filename === null || $filename === '') {
+            $filename = basename($path);
+        }
+
+        $this->setHeaders([
+            'Content-Type' => $content_type,
+            'Content-Length' => (string)$size,
+            'Content-Disposition' => $this->_contentDisposition($filename, $inline),
+            'X-Content-Type-Options' => 'nosniff'
+        ])->setBody('');
+
+        $this->_sendHeaders();
+
+        readfile($path);
+
+    }
+
+    /**
+     * Builds a Content-Disposition value with an ASCII filename,
+     * and a UTF-8 filename* if the filename contains other characters (RFC 6266).
+     *
+     * @param string $filename
+     * @param bool $inline
+     *
+     * @return string
+     */
+
+    private function _contentDisposition(string $filename, bool $inline): string
+    {
+
+        $ascii = (string)preg_replace('/[^\x20-\x7E]|["\\\\%]/', '_', $filename);
+
+        $value = ($inline ? 'inline' : 'attachment') . '; filename="' . $ascii . '"';
+
+        if ($ascii !== $filename) {
+            $value .= "; filename*=UTF-8''" . rawurlencode($filename);
+        }
+
+        return $value;
+
+    }
+
+    /**
      * Sets Content-Type as application/json, and converts the given array to the JSON encoded body.
      *
-     * @param $array array
+     * If the array cannot be encoded, an empty body is sent.
+     *
+     * @param array<mixed> $array
      *
      * @return void
      */
@@ -347,16 +523,18 @@ class Response
     public function sendJson(array $array): void
     {
 
+        $body = json_encode($array);
+
         $this->setHeaders([
             'Content-Type' => 'application/json'
-        ])->setBody(json_encode($array))->send();
+        ])->setBody($body === false ? '' : $body)->send();
 
     }
 
     /**
      * Is given status code valid a valid redirect.
      *
-     * @param $status int
+     * @param int $status
      *
      * @return bool
      */
@@ -368,6 +546,9 @@ class Response
 
     /**
      * Redirects to a given URL using a given status code.
+     *
+     * The URL is not checked: never pass user input to this method.
+     * Use safeRedirect() for URLs which may come from user input.
      *
      * @param string $url
      * @param int $status (HTTP status code to return)
@@ -386,6 +567,13 @@ class Response
 
         $this->reset(); // Reset anything that may be set
 
+        /*
+         * Set directly, as any 3xx code is accepted.
+         * Previously, the status code was not set, so PHP always sent 302.
+         */
+
+        $this->status_code = $status;
+
         $this->setHeaders([
             'Location' => $url
         ])->send();
@@ -394,5 +582,65 @@ class Response
 
     }
 
+    /**
+     * Redirects to a relative path, or to an absolute http(s) URL whose host is allowed.
+     *
+     * Relative paths must begin with a single "/". Protocol-relative URLs (//host)
+     * and other schemes (javascript:, data:, etc.) are rejected.
+     *
+     * @param string $url
+     * @param array<string> $allowed_hosts (Hosts allowed for absolute URLs, case-insensitive)
+     * @param int $status (HTTP status code to return)
+     *
+     * @return void
+     *
+     * @throws InvalidUrlException
+     * @throws InvalidStatusCodeException
+     */
+
+    public function safeRedirect(string $url, array $allowed_hosts = [], int $status = 302): void
+    {
+
+        if (!$this->_isSafeRedirectUrl($url, $allowed_hosts)) {
+            throw new InvalidUrlException('Unable to redirect: URL is not allowed');
+        }
+
+        $this->redirect($url, $status);
+
+    }
+
+    /**
+     * Is URL a relative path, or an absolute http(s) URL whose host is allowed?
+     *
+     * @param string $url
+     * @param array<string> $allowed_hosts (Hosts allowed for absolute URLs, case-insensitive)
+     *
+     * @return bool
+     */
+
+    private function _isSafeRedirectUrl(string $url, array $allowed_hosts): bool
+    {
+
+        // Browsers ignore some control characters and treat "\" as "/"
+
+        if ($url === '' || preg_match('/[\x00-\x20\x7F\\\\]/', $url)) {
+            return false;
+        }
+
+        if ($url[0] === '/') {
+            return !isset($url[1]) || $url[1] !== '/';
+        }
+
+        $parts = parse_url($url);
+
+        if ($parts === false
+            || !isset($parts['scheme'], $parts['host'])
+            || !in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+
+        return in_array(strtolower($parts['host']), array_map('strtolower', $allowed_hosts), true);
+
+    }
 
 }
